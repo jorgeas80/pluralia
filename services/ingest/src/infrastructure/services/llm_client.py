@@ -1,11 +1,13 @@
 import json
 import logging
-from typing import Tuple, Dict, Any
+from typing import Dict, Optional, Tuple
 
 from openai import AsyncOpenAI
 from libs.domain.services.analysis_service import NewsAnalyzer
 
 logger = logging.getLogger(__name__)
+DEFAULT_SENSATIONALISM_MODEL = "gpt-6-luna"
+ANALYSIS_UNAVAILABLE = "Análisis de sensacionalismo no disponible."
 
 SENSATIONALISM_PROMPT = """
 Rol: Eres un lingüista experto en análisis político y detección de sesgos.
@@ -34,11 +36,11 @@ Formato de Salida (JSON estricto):
 """
 
 class OpenAINewsAnalyzer(NewsAnalyzer):
-    def __init__(self, api_key: str, model: str = "gpt-4o-mini"):
+    def __init__(self, api_key: str, model: str = DEFAULT_SENSATIONALISM_MODEL):
         self.client = AsyncOpenAI(api_key=api_key)
         self.model = model
 
-    async def analyze_sensationalism(self, title: str, content: str) -> Tuple[float, str, Dict]:
+    async def analyze_sensationalism(self, title: str, content: str) -> Tuple[Optional[float], str, Dict]:
         try:
             prompt = SENSATIONALISM_PROMPT.format(title=title, description=content)
 
@@ -49,24 +51,30 @@ class OpenAINewsAnalyzer(NewsAnalyzer):
                     {"role": "user", "content": prompt}
                 ],
                 response_format={"type": "json_object"},
-                temperature=0.0
+                temperature=0.0,
+                **({"reasoning_effort": "none"} if self.model.startswith("gpt-6-luna") else {}),
             )
 
             content_str = response.choices[0].message.content
             if not content_str:
-                return 0.0, "No response from LLM", {}
+                raise ValueError("Missing completion content")
 
             data = json.loads(content_str)
 
-            score = float(data.get("indice_sensacionalismo", 0.0))
-            explanation = data.get("explicacion_breve", "")
+            score = data["indice_sensacionalismo"]
+            if type(score) not in (int, float) or not 0 <= score <= 1:
+                raise ValueError("Invalid sensationalism score")
+            explanation = data["explicacion_breve"]
+            if not isinstance(explanation, str) or not explanation.strip():
+                raise ValueError("Missing analysis explanation")
             metadata = {
                 "hechos_count": data.get("hechos_count"),
                 "adjetivos_subjetivos": data.get("adjetivos_subjetivos")
             }
 
-            return score, explanation, metadata
+            return float(score), explanation, metadata
 
         except Exception as e:
-            logger.error(f"Error analyzing sensationalism: {e}")
-            return 0.0, f"Error: {str(e)}", {}
+            logger.warning("Sensationalism analysis unavailable (model=%s, error=%s)",
+                           self.model, type(e).__name__)
+            return None, ANALYSIS_UNAVAILABLE, {}

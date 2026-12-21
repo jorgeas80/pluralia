@@ -8,7 +8,10 @@ from services.ingest.src.infrastructure.repositories.sqlmodel_source_repository 
 import os
 from services.ingest.src.infrastructure.services.rss_parser import RSSParser
 from services.ingest.src.infrastructure.services.openai_embedding_service import OpenAIEmbeddingService
-from services.ingest.src.infrastructure.services.llm_client import OpenAINewsAnalyzer
+from services.ingest.src.infrastructure.services.llm_client import (
+    DEFAULT_SENSATIONALISM_MODEL,
+    OpenAINewsAnalyzer,
+)
 
 FEEDS = {
     "El País": {
@@ -69,7 +72,8 @@ async def main():
         news_analyzer = None
         openai_api_key = os.getenv("OPENAI_API_KEY")
         if openai_api_key:
-            news_analyzer = OpenAINewsAnalyzer(api_key=openai_api_key)
+            model = os.getenv("OPENAI_SENSATIONALISM_MODEL", "").strip() or DEFAULT_SENSATIONALISM_MODEL
+            news_analyzer = OpenAINewsAnalyzer(api_key=openai_api_key, model=model)
         else:
             print("⚠️ MK: OPENAI_API_KEY not found. Sensationalism analysis will be skipped.")
 
