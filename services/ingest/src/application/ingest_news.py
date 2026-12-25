@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -36,6 +37,8 @@ class IngestNews:
         self._embedding_service = embedding_service
         self._news_analyzer = news_analyzer
         self._similarity_threshold = similarity_threshold
+        # One IngestNews instance processes all feeds in a single run.
+        self._recent_groups: Optional[dict[UUID, NewsGroup]] = None
 
     async def execute(
         self,
@@ -97,15 +100,18 @@ class IngestNews:
 
     async def _find_or_create_group_by_similarity(self, title: str, embedding: list[float]) -> NewsGroup:
         """Finds a similar group by embedding similarity, or creates a new one."""
-        # Get groups from the last day only to limit DB transfer
-        existing_groups = await self._news_group_repository.find_recent(days=1)
+        if self._recent_groups is None:
+            recent = await self._news_group_repository.find_recent(days=1)
+            self._recent_groups = {group.id: group for group in recent}
+
+        cutoff = datetime.now(timezone.utc) - timedelta(days=1)
 
         # Find the most similar group
         best_match = None
         best_similarity = 0.0
 
-        for group in existing_groups:
-            if group.embedding is not None:
+        for group in self._recent_groups.values():
+            if group.created_at >= cutoff and group.embedding is not None:
                 similarity = self._embedding_service.calculate_similarity(embedding, group.embedding)
                 if similarity > best_similarity and similarity >= self._similarity_threshold:
                     best_similarity = similarity
@@ -122,4 +128,6 @@ class IngestNews:
 
         # Reload to get the persisted group
         saved_group = await self._news_group_repository.find_by_topic_hash(topic_hash)
-        return saved_group if saved_group else new_group
+        group = saved_group or new_group
+        self._recent_groups[group.id] = group
+        return group
